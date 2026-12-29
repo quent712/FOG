@@ -1,4 +1,5 @@
 using UnityEngine;
+using Utils;
 
 namespace Save
 {
@@ -8,20 +9,12 @@ namespace Save
    
       private void OnTriggerEnter2D(Collider2D other)
       {
-         for (var i = 0; i < tagToTriggerWith.Length; i++)
-         {
-            if (!other.CompareTag("Player")) continue;
-
-            var positionSaver = other.GetComponent<PositionSaver>();
-
-            if (positionSaver == null)
-            {
-               Debug.LogError("No position saver on the component. Should not happen!");
-               continue;
-            }
-            
-            SaveManager.Save($"{positionSaver.name}_{positionSaver.SpecificName}", JsonUtility.ToJson(checkpoint.position));
+         if (checkpoint == null || !CheckTags.CompareTagList(other.gameObject, tagToTriggerWith))
             return;
+
+         if (other.TryGetComponent<PositionSaver>(out var positionSaver))
+         {
+            positionSaver.SavePosition(checkpoint.position);
          }
       }
    }

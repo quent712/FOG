@@ -5,17 +5,29 @@ namespace Save
     public class PositionSaver : ISaver
     {
         public string SpecificName => specificName;
-        
+        private Vector3 initialPosition;
+
+        private void Awake()
+        {
+            initialPosition = transform.position;
+        }
+
         public override void Save()
         {
-            SaveManager.Save($"{name}_{specificName}", JsonUtility.ToJson(transform.position));
+            SavePosition(transform.position);
+        }
+
+        public void SavePosition(Vector3 position)
+        {
+            SaveManager.Save($"{name}_{specificName}", JsonUtility.ToJson(position));
         }
 
         public override void Load()
         {
             var positionString = SaveManager.Load($"{name}_{specificName}");
-            print(positionString);
-            transform.position = JsonUtility.FromJson<Vector3>(positionString);
+            transform.position = string.IsNullOrEmpty(positionString)
+                ? initialPosition
+                : JsonUtility.FromJson<Vector3>(positionString);
         }
     }
 }
