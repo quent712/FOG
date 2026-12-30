@@ -289,7 +289,7 @@
                 {
                     "name": "",
                     "id": "b8cfee93-1719-4630-ae36-093fc8f324c3",
-                    "path": "<XInputController>/buttonEast",
+                    "path": "<Gamepad>/buttonEast",
                     "interactions": "",
                     "processors": "",
                     "groups": "Gamepad",
@@ -377,10 +377,10 @@
                 {
                     "name": "",
                     "id": "65810077-808c-4f01-aaf0-33c3d3a730bd",
-                    "path": "<XInputController>/buttonWest",
+                    "path": "<Gamepad>/buttonWest",
                     "interactions": "",
                     "processors": "",
-                    "groups": "",
+                    "groups": "Gamepad",
                     "action": "Dash",
                     "isComposite": false,
                     "isPartOfComposite": false
