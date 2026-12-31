@@ -6,7 +6,25 @@ public sealed class TempleProp : MonoBehaviour
     public AutumnTemple.Kind kind;
     public Vector2 size = Vector2.one;
     public int bit;
+    [HideInInspector] public float runnerHeightOffset;
+    [HideInInspector] public float runnerMarkerTime;
     [HideInInspector] public bool bakedVisuals;
+
+    public static MonoBehaviour EnsureProgressComponent(GameObject item, AutumnTemple.Kind kind)
+    {
+        System.Type type;
+        switch (kind)
+        {
+            case AutumnTemple.Kind.Fragment: type = typeof(TempleFragment); break;
+            case AutumnTemple.Kind.Door: type = typeof(TempleDoor); break;
+            case AutumnTemple.Kind.Winter: type = typeof(TempleWinter); break;
+            case AutumnTemple.Kind.ForestCheckpoint: type = typeof(TempleCheckpoint); break;
+            case AutumnTemple.Kind.Runner: type = typeof(TempleRunner); break;
+            case AutumnTemple.Kind.Exit: type = typeof(TempleExit); break;
+            default: return null;
+        }
+        return (MonoBehaviour)(item.GetComponent(type) ?? item.AddComponent(type));
+    }
 
     private void OnDrawGizmosSelected()
     {

@@ -10,6 +10,54 @@ public static class AutumnTempleScene
 {
     private const string ScenePath = "Assets/Scenes/Autumn Temple.unity";
 
+    [MenuItem("Build/Attach Temple Progress Components")]
+    public static void AttachProgressComponents()
+    {
+        if (!Application.isBatchMode && !EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+            return;
+
+        foreach (var name in new[] { "Fragment", "Door", "Winter", "Runner" })
+        {
+            string path = $"Assets/Prefabs/Temple Props/{name}.prefab";
+            if (AssetDatabase.LoadAssetAtPath<GameObject>(path) == null) continue;
+            using (var prefab = new PrefabUtility.EditPrefabContentsScope(path))
+            {
+                var marker = prefab.prefabContentsRoot.GetComponent<TempleProp>();
+                TempleProp.EnsureProgressComponent(marker.gameObject, marker.kind);
+            }
+        }
+
+        var scene = EditorSceneManager.OpenScene(ScenePath);
+        var temple = scene.GetRootGameObjects().Select(root => root.GetComponent<AutumnTemple>())
+            .First(component => component != null);
+        var markers = scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<TempleProp>(true)).ToArray();
+        foreach (var marker in markers)
+            TempleProp.EnsureProgressComponent(marker.gameObject, marker.kind);
+        EditorSceneManager.MarkSceneDirty(scene);
+        if (!EditorSceneManager.SaveScene(scene))
+            throw new System.InvalidOperationException("Could not save Temple progress components.");
+        Debug.Log("Attached separate Temple progression components to scene objects and prefabs.");
+    }
+
+    [MenuItem("Build/Update Autumn Temple Terrain")]
+    public static void UpdateTerrain()
+    {
+        if (!Application.isBatchMode && !EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+            return;
+
+        var scene = EditorSceneManager.OpenScene(ScenePath);
+        var temple = scene.GetRootGameObjects().Select(root => root.GetComponent<AutumnTemple>())
+            .First(component => component != null);
+        var shapes = temple.GetComponentsInChildren<SpriteShapeController>(true);
+        var terrain = temple.transform.Find("Terrain • Sprite Shape");
+        foreach (var shape in shapes.Where(shape => shape.transform.parent == terrain))
+            AutumnTemple.RoundTerrainSpline(shape, shape.name == "Mur creux");
+        EditorSceneManager.MarkSceneDirty(scene);
+        if (!EditorSceneManager.SaveScene(scene))
+            throw new System.InvalidOperationException("Could not save the updated terrain.");
+        Debug.Log("Updated Autumn Temple Sprite Shape terrain.");
+    }
+
     [MenuItem("Build/Author Autumn Temple Scene")]
     public static void Author()
     {
@@ -19,14 +67,30 @@ public static class AutumnTempleScene
         var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
         var temple = new GameObject("Temple de l'Automne").AddComponent<AutumnTemple>();
         var settings = new SerializedObject(temple);
+        var sourcePlayer = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Player.prefab");
+        var scenePlayer = (GameObject)PrefabUtility.InstantiatePrefab(sourcePlayer, scene);
+        PrefabUtility.UnpackPrefabInstance(scenePlayer, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
+        var graphics = scenePlayer.transform.Find("Graphics");
+        for (int i = scenePlayer.transform.childCount - 1; i >= 0; i--)
+        {
+            var child = scenePlayer.transform.GetChild(i);
+            if (child != graphics) Object.DestroyImmediate(child.gameObject);
+        }
+        foreach (var component in scenePlayer.GetComponentsInChildren<Component>(true))
+        {
+            if (component == null || component is Transform || component is Rigidbody2D ||
+                component is SpriteRenderer || component == scenePlayer.GetComponent<CapsuleCollider2D>()) continue;
+            Object.DestroyImmediate(component);
+        }
+        scenePlayer.transform.position = new Vector3(0, 1, 0);
+        settings.FindProperty("scenePlayer").objectReferenceValue = scenePlayer;
         var autumn = AssetDatabase.LoadAssetAtPath<SpriteShape>("Assets/archives/Sprites/Terrain/autumn-color.asset");
         var winter = AssetDatabase.LoadAssetAtPath<SpriteShape>("Assets/shapes/deep forest.asset");
         var wall = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/interactives/Terrain (mur).prefab");
         var material = wall.GetComponent<SpriteShapeRenderer>().sharedMaterial;
         if (autumn == null || winter == null || material == null)
             throw new System.InvalidOperationException("The existing terrain profiles and material are required.");
-        var midi = AssetDatabase.LoadAssetAtPath<TextAsset>("Assets/Audio/Autumn Temple/FOG_autorun.bytes");
-        AutumnTemple.CreateTempleTerrain(temple.transform, autumn, winter, material, midi);
+        AutumnTemple.CreateTempleTerrain(temple.transform, autumn, winter, material);
         Place(temple.transform, AutumnTemple.Kind.Leaves, 6.0f, 0.82f, 3.2f, 1.75f, 0, 0f);
         Place(temple.transform, AutumnTemple.Kind.Fragment, 6.0f, 0.78f, 0.6f, 0.7f, 1, 0f);
         Place(temple.transform, AutumnTemple.Kind.Sneezer, 14.0f, 0.48f, 1.8f, 0.94f, 0, 0f);
@@ -56,7 +120,6 @@ public static class AutumnTempleScene
         Reference<AudioClip>(settings, "winterPowerSound", "Assets/Audio/Autumn Temple/Winter Power.ogg");
         Reference<AudioClip>(settings, "autumnDashSound", "Assets/Audio/Autumn Temple/Autumn Dash.ogg");
         Reference<AudioClip>(settings, "winterDashSound", "Assets/Audio/Autumn Temple/Winter Dash.ogg");
-        settings.FindProperty("runnerMidi").objectReferenceValue = midi;
         Clips(settings, "sounds",
             Clip("Pas_1", "Jump"), Clip("Pas_2", "Step"), Clip("Collectable_bruit", "Fragment"),
             Clip("Touche", "Interact"), Clip("SD_Die2", "Death"));
@@ -66,7 +129,8 @@ public static class AutumnTempleScene
             throw new System.InvalidOperationException("Could not save Autumn Temple.");
 
         var others = EditorBuildSettings.scenes.Where(entry => entry.path != ScenePath)
-            .Select(entry => new EditorBuildSettingsScene(entry.path, false));
+            .Select(entry => new EditorBuildSettingsScene(entry.path,
+                entry.path == $"Assets/Scenes/{AutumnTemple.RunnerSceneName}.unity"));
         EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) }.Concat(others).ToArray();
         AssetDatabase.SaveAssets();
         Debug.Log("Authored Autumn Temple and selected it as the startup scene.");
@@ -80,6 +144,9 @@ public static class AutumnTempleScene
         marker.kind = kind;
         marker.size = new Vector2(w, h);
         marker.bit = bit;
+        if (kind == AutumnTemple.Kind.Sneezer) marker.gameObject.AddComponent<Sneezer>();
+        if (kind == AutumnTemple.Kind.Bounce) marker.gameObject.AddComponent<TempleBounce>();
+        TempleProp.EnsureProgressComponent(marker.gameObject, kind);
     }
 
     private static void Reference<T>(SerializedObject settings, string property, string path) where T : Object
