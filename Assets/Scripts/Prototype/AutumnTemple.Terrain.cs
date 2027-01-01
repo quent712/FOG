@@ -71,7 +71,7 @@ public sealed partial class AutumnTemple
 
     public Vector3 RunnerObstaclePosition(Kind kind, float x, float heightOffset = 0, Vector2 size = default)
     {
-        float height = kind == Kind.Root && size.y > 0 ? size.y * .5f : RunnerObstacleHeight(kind);
+        float height = (kind == Kind.Root || kind == Kind.Bounce) && size.y > 0 ? size.y * .5f : RunnerObstacleHeight(kind);
         float y = RunnerGroundY(x) + height + heightOffset;
         if (kind == Kind.LowGate && scenePlayer != null && scenePlayer.TryGetComponent(out CapsuleCollider2D playerCapsule))
         {
@@ -118,6 +118,8 @@ public sealed partial class AutumnTemple
     public bool IsRunnerScene => runnerScene;
     public Transform RunnerLayout => runnerLayout;
     public float RunnerAuthoringDuration => runnerAuthoringDuration;
+    [SerializeField, HideInInspector] private float[] runnerManualMarkers = new float[0];
+    public IReadOnlyList<float> RunnerManualMarkers => runnerManualMarkers;
     public float RunnerMarkerX(float seconds) => transform.position.x + seconds * RunnerSpeed;
     public float RunnerSecondsAt(float x) => (x - transform.position.x) / RunnerSpeed;
 
@@ -128,13 +130,13 @@ public sealed partial class AutumnTemple
         RunnerCues(runnerAuthoringDuration, ReadRunnerMarkers(), transform.position.x);
 
     public static Vector2 RunnerObstacleSize(Kind kind, float width) =>
-        new Vector2(width, kind == Kind.LowGate ? 2.8f : kind == Kind.Root ? .66f : .15f);
+        new Vector2(width, kind == Kind.LowGate ? 2.8f : kind == Kind.Root ? .66f : kind == Kind.Bounce ? .34f : .15f);
 
     public static float RunnerObstacleHeight(Kind kind) =>
         kind == Kind.LowGate ? 2.37f : kind == Kind.Root ? .33f : 0;
 
     public static float RunnerContactMargin(Kind kind) =>
-        kind == Kind.LowGate ? .33f : kind == Kind.Root ? .29f : 0;
+        kind == Kind.LowGate || kind == Kind.Bounce ? .33f : kind == Kind.Root ? .29f : 0;
 
     private IEnumerable<(Kind Kind, float Center, float Width)> RunnerLayoutCues()
     {

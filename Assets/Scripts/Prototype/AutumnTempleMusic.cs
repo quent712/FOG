@@ -14,6 +14,7 @@ internal sealed class AutumnTempleMusic : IDisposable
     private float runnerOutputDelay;
     private float runnerPosition;
     private double runnerEndsAt;
+    private double pausedAt;
     private bool runnerChannelStarted;
     public float RunnerDuration { get; private set; }
 
@@ -151,6 +152,18 @@ internal sealed class AutumnTempleMusic : IDisposable
 
         ended = now >= runnerEndsAt;
         return ended ? RunnerDuration : runnerPosition;
+    }
+
+    public void SetPaused(bool paused)
+    {
+        if (sceneTemple != null && sceneTemple.EventInstance.isValid())
+            sceneTemple.EventInstance.setPaused(paused);
+        if (temple.isValid()) temple.setPaused(paused);
+        if (runnerChannelStarted) runnerChannel.setPaused(paused);
+
+        double now = Time.realtimeSinceStartupAsDouble;
+        if (paused) pausedAt = now;
+        else if (!double.IsPositiveInfinity(runnerEndsAt)) runnerEndsAt += now - pausedAt;
     }
 
     public void Dispose() => Stop();

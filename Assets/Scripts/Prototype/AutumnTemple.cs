@@ -11,9 +11,10 @@ public sealed partial class AutumnTemple : MonoBehaviour
     [SerializeField] private Sprite[] runFrames;
     [SerializeField] private Sprite jumpFrame;
     [SerializeField] private Sprite crouchFrame;
-    [SerializeField] private Sprite tree;
+    [SerializeField] private Sprite[] crouchTransitionFrames = new Sprite[0];
     [SerializeField] private Sprite leaves;
     [SerializeField] private AudioClip[] sounds;
+    [SerializeField] private TempleSeasonEffects seasonEffectsPrefab;
     [SerializeField] private AudioClip autumnPowerSound;
     [SerializeField] private AudioClip winterPowerSound;
     [SerializeField] private AudioClip autumnDashSound;
@@ -40,7 +41,6 @@ public sealed partial class AutumnTemple : MonoBehaviour
     private const float RunnerSpeed = 8;
     private const float RunnerDashSpeed = 16;
     private const float RunnerDashDuration = .16f;
-    private const float RunnerDashLead = 1.4f;
     private const float RunnerFogDistance = 6.5f;
     public const string RunnerSceneName = "Musical Runner";
     public const string RunnerTrackPath = "FOG/Fog_autorun.mp3";
@@ -55,6 +55,7 @@ public sealed partial class AutumnTemple : MonoBehaviour
 
     private Camera view;
     private readonly AutumnTempleMusic music = new AutumnTempleMusic();
+    private const float PlayerSfxGain = .1f;
     private AudioSource effects;
     private AudioSource seasonalEffects;
     private Vector2 checkpoint = new Vector2(0, 1);
@@ -69,6 +70,10 @@ public sealed partial class AutumnTemple : MonoBehaviour
 #endif
     private bool mainMenu = true;
     private int menuSelection;
+    private static bool restartTempleOnLoad;
+    private bool paused;
+    private int pauseSelection;
+    private float playTimeScale;
     private float runnerStartTime;
 
     private float snowPulse;
@@ -94,6 +99,7 @@ public sealed partial class AutumnTemple : MonoBehaviour
     private bool wallRunning;
     private bool dashUsed;
     private bool loadingRunner;
+    private bool respawnRequested;
     private string message;
     private string messageEnglish;
     private float messageDuration;
@@ -123,7 +129,7 @@ public sealed partial class AutumnTemple : MonoBehaviour
         effects = gameObject.AddComponent<AudioSource>();
         effects.volume = .7f;
         seasonalEffects = gameObject.AddComponent<AudioSource>();
-        seasonalEffects.volume = .35f;
+        seasonalEffects.volume = .35f * PlayerSfxGain;
         mainMenu = !runnerScene;
         if (runnerScene)
         {
@@ -136,14 +142,19 @@ public sealed partial class AutumnTemple : MonoBehaviour
         else
         {
             music.StartTemple(gameObject.scene);
-            player.simulated = false;
+            if (restartTempleOnLoad)
+            {
+                restartTempleOnLoad = false;
+                BeginGame(false);
+            }
+            else player.simulated = false;
         }
     }
 
     private void OnDestroy()
     {
+        if (paused) Time.timeScale = playTimeScale;
         music.Dispose();
-        if (powerRangeMaterial != null) Destroy(powerRangeMaterial);
         if (actions == null) return;
         actions.Disable();
         Destroy(actions.asset);
@@ -170,23 +181,47 @@ public sealed partial class AutumnTemple : MonoBehaviour
                 BeginGame(menuSelection == 1);
             return;
         }
-        if (keyboard?.rKey.wasPressedThisFrame == true || gamepad?.startButton.wasPressedThisFrame == true)
+        bool pausePressed = keyboard?.escapeKey.wasPressedThisFrame == true || gamepad?.startButton.wasPressedThisFrame == true;
+        bool restartPressed = keyboard?.rKey.wasPressedThisFrame == true;
+        if (complete)
         {
-            if (complete) SceneManager.LoadScene("Autumn Temple");
-            else Respawn();
+            if (pausePressed || restartPressed) SceneManager.LoadScene("Autumn Temple");
             return;
         }
-        if (complete) return;
+        if (pausePressed || (paused && gamepad?.buttonEast.wasPressedThisFrame == true))
+        {
+            SetPaused(!paused);
+            return;
+        }
+        if (paused)
+        {
+            if (keyboard?.upArrowKey.wasPressedThisFrame == true || keyboard?.wKey.wasPressedThisFrame == true ||
+                gamepad?.dpad.up.wasPressedThisFrame == true || gamepad?.leftStick.up.wasPressedThisFrame == true)
+                pauseSelection = (pauseSelection + 2) % 3;
+            if (keyboard?.downArrowKey.wasPressedThisFrame == true || keyboard?.sKey.wasPressedThisFrame == true ||
+                gamepad?.dpad.down.wasPressedThisFrame == true || gamepad?.leftStick.down.wasPressedThisFrame == true)
+                pauseSelection = (pauseSelection + 1) % 3;
+            if (keyboard?.enterKey.wasPressedThisFrame == true || keyboard?.spaceKey.wasPressedThisFrame == true ||
+                gamepad?.buttonSouth.wasPressedThisFrame == true)
+                ChoosePauseOption(pauseSelection);
+            return;
+        }
+        if (restartPressed)
+        {
+            Respawn();
+            return;
+        }
 
         if (Action("FallPower").WasPressedThisFrame()) SelectPower(false);
-        if (Action("WinterPower").WasPressedThisFrame())
+        if (!running && Action("WinterPower").WasPressedThisFrame())
         {
             if (winterUnlocked) SelectPower(true);
             else Say("L’Hiver se trouve derrière la porte.", "Winter is beyond the door.");
         }
         if (Action("PowerAction").WasPressedThisFrame())
         {
-            PlaySeasonSound(winterSelected ? winterPowerSound : autumnPowerSound);
+            PlaySeasonSound(seasonEffects != null ? seasonEffects.PowerSound(winterSelected) :
+                winterSelected ? winterPowerSound : autumnPowerSound);
             ApplyPower();
         }
         if (Action("Jump").WasPressedThisFrame()) jumpQueuedUntil = Time.time + .12f;
@@ -199,6 +234,47 @@ public sealed partial class AutumnTemple : MonoBehaviour
         if (Action("Dash").WasPressedThisFrame()) StartDash();
     }
 
+    private void SetPaused(bool value)
+    {
+        if (paused == value) return;
+        paused = value;
+        if (paused)
+        {
+            playTimeScale = Time.timeScale;
+            Time.timeScale = 0;
+            pauseSelection = 0;
+            effects.Pause();
+            seasonalEffects.Pause();
+        }
+        else
+        {
+            Time.timeScale = playTimeScale;
+            effects.UnPause();
+            seasonalEffects.UnPause();
+            if (!Action("Dash").IsPressed())
+            {
+                wallRunning = false;
+                if (winterSelected && !running) dashTime = 0;
+            }
+        }
+        music.SetPaused(paused);
+    }
+
+    private void ChoosePauseOption(int index)
+    {
+        SetPaused(false);
+        if (index == 2) SceneManager.LoadScene("Autumn Temple");
+        else if (index == 1)
+        {
+            if (running) StartRunner();
+            else
+            {
+                restartTempleOnLoad = true;
+                SceneManager.LoadScene("Autumn Temple");
+            }
+        }
+    }
+
     private void StartDash()
     {
         if (!running && !winterSelected && TryDashFromSneezer()) return;
@@ -208,7 +284,7 @@ public sealed partial class AutumnTemple : MonoBehaviour
         if (running)
         {
             dashTime = RunnerDashDuration;
-            dashDirection = move.x < -.15f ? Vector2.left : Vector2.right;
+            dashDirection = move.sqrMagnitude > .15f * .15f ? move.normalized : Vector2.right;
         }
         else
         {
@@ -216,12 +292,17 @@ public sealed partial class AutumnTemple : MonoBehaviour
             dashDirection = move.sqrMagnitude > .15f ? move.normalized : Vector2.right * facing;
         }
         Burst(player.position, winterSelected ? Ice : Amber, 12);
-        PlaySeasonSound(winterSelected ? winterDashSound : autumnDashSound);
+        PlaySeasonSound(winterSelected ? winterDashSound : seasonEffects != null ? seasonEffects.AutumnDashSound : autumnDashSound);
     }
 
     private void FixedUpdate()
     {
-        if (mainMenu || complete) return;
+        if (mainMenu || complete || paused || loadingRunner) return;
+        if (respawnRequested)
+        {
+            Respawn();
+            return;
+        }
         float dt = Time.fixedDeltaTime;
         if (running)
         {
@@ -292,6 +373,7 @@ public sealed partial class AutumnTemple : MonoBehaviour
             (running && Gamepad.current?.leftTrigger.isPressed == true));
         if (crouching && !wasCrouching) Play(1, .7f, .18f);
         wasCrouching = crouching;
+        crouchVisualProgress = Mathf.MoveTowards(crouchVisualProgress, crouching ? 1 : 0, dt / .13f);
         SetCrouchCollider(crouching);
         var bounds = capsule.bounds;
         var floor = Physics2D.Raycast(new Vector2(bounds.center.x, bounds.min.y + .08f), Vector2.down, .18f, GroundMask);
@@ -305,7 +387,8 @@ public sealed partial class AutumnTemple : MonoBehaviour
             groundGrace = Time.time + .1f;
             if (!Action("Dash").IsPressed()) dashUsed = false;
         }
-        if (Mathf.Abs(move.x) > .15f) facing = Mathf.Sign(move.x);
+        float directionX = dashTime > 0 && !winterSelected ? dashDirection.x : move.x;
+        if (Mathf.Abs(directionX) > .15f) facing = Mathf.Sign(directionX);
         playerArt.flipX = facing < 0;
         playerArt.color = winterSelected ? Ice : Color.Lerp(Color.white, Amber, .26f + fragments * .11f);
         UpdateHeroArt(crouching, grounded, move.x);
@@ -358,12 +441,23 @@ public sealed partial class AutumnTemple : MonoBehaviour
         }
         else
         {
-            playerArt.transform.localRotation = Quaternion.identity;
-            if (dashTime > 0 && !winterSelected && !running)
+            float angle = dashTime > 0 && !winterSelected
+                ? Vector2.SignedAngle(Vector2.right * facing, dashDirection) : 0;
+            playerArt.transform.localRotation = Quaternion.Euler(0, 0, angle);
+            if (dashTime > 0 && (running || !winterSelected))
             {
                 player.gravityScale = 0;
-                velocity = dashDirection * 16;
-                if (dashTime <= dt) velocity.y = 0;
+                if (running)
+                {
+                    // Full directional dash, including in mid-air. Suspend gravity
+                    // and runner speed/terrain corrections for the dash duration.
+                    velocity = dashDirection * (RunnerDashSpeed * Mathf.Min(1f, dashTime / dt));
+                }
+                else
+                {
+                    velocity = dashDirection * 16;
+                    if (dashTime <= dt) velocity.y = 0;
+                }
             }
             else
             {
@@ -434,14 +528,6 @@ public sealed partial class AutumnTemple : MonoBehaviour
 
     private float RunnerHorizontalSpeed(float input, float dt)
     {
-        if (dashTime > 0)
-        {
-            float speed = RunnerDashSpeed * Mathf.Min(1, dashTime / dt);
-            if (dashDirection.x < 0) return -speed;
-            float leadRoom = Mathf.Max(0, RunnerFront + RunnerDashLead - player.position.x);
-            return Mathf.Min(speed, leadRoom / dt);
-        }
-
         if (Mathf.Abs(input) <= .15f) return 0;
         if (input < 0) return -RunnerSpeed * .75f;
 
@@ -457,7 +543,6 @@ public sealed partial class AutumnTemple : MonoBehaviour
         wallRunning = false;
         dashTime = 0;
         Burst(player.position, winter ? Ice : Amber, 22);
-        PlaySeasonSound(winter ? winterPowerSound : autumnPowerSound);
     }
 
     private const float PowerRange = 4;
@@ -488,6 +573,7 @@ public sealed partial class AutumnTemple : MonoBehaviour
     private bool PowerReaches(Prop prop, Vector2 aim)
     {
         Vector2 delta = (Vector2)prop.Transform.position - player.position;
+        if (seasonEffects != null) return seasonEffects.Reaches(delta, aim, winterSelected);
         return delta.sqrMagnitude <= PowerRange * PowerRange &&
             (delta.sqrMagnitude <= PowerNearRange * PowerNearRange || Vector2.Dot(delta.normalized, aim) >= PowerAimDot);
     }
@@ -552,7 +638,7 @@ public sealed partial class AutumnTemple : MonoBehaviour
                     DisperseProp(prop);
                     break;
                 case Kind.Bounce:
-                    if (prop.Bounce.TryBounce(player, Touching(prop)))
+                    if (prop.Bounce.TryBounce(player, running ? TouchingRunnerBumper(prop) : Touching(prop)))
                     {
                         airMoveLock = Time.time + prop.Bounce.AirLockDuration;
                         Burst(center, Amber, 14);
@@ -571,7 +657,7 @@ public sealed partial class AutumnTemple : MonoBehaviour
                 fragment.Bob(prop.Home, prop.Bit);
                 if (fragment.TryCollect(Touching(prop))) Collect(prop.Transform.position);
                 break;
-            case TempleWinter winter when winter.TryCollect(Touching(prop)):
+            case TempleWinter winter when !running && winter.TryCollect(Touching(prop)):
                 winterUnlocked = true;
                 checkpoint = winter.RespawnPosition;
                 SelectPower(true);
@@ -610,7 +696,7 @@ public sealed partial class AutumnTemple : MonoBehaviour
         airMoveLock = Time.time + prop.Sneezer.AirLockDuration;
         prop.Sneezer.Launch(player, facing);
         Burst(prop.Transform.position, Amber, 30);
-        PlaySeasonSound(autumnDashSound);
+        PlaySeasonSound(seasonEffects != null ? seasonEffects.AutumnDashSound : autumnDashSound);
     }
 
     private void CheckRootContact(Prop enemy)
@@ -668,6 +754,17 @@ public sealed partial class AutumnTemple : MonoBehaviour
             body.max.y > center.y - half.y && body.min.y < center.y + half.y;
     }
 
+    private bool TouchingRunnerBumper(Prop prop)
+    {
+        Bounds body = capsule.bounds;
+        Vector2 center = prop.Transform.position;
+        Vector2 half = prop.Size * .5f;
+        const float ledgeTolerance = .12f;
+        return body.max.x > center.x - half.x && body.min.x < center.x + half.x &&
+            body.min.y >= center.y - half.y - ledgeTolerance &&
+            body.min.y <= center.y + half.y + ledgeTolerance;
+    }
+
     private bool Touching(Prop prop)
     {
         Vector2 delta = player.position - (Vector2)prop.Transform.position;
@@ -709,6 +806,9 @@ public sealed partial class AutumnTemple : MonoBehaviour
 
     private void StartRunner()
     {
+        foreach (var prop in props)
+            if (prop.Dispersible is TempleFogMan fogMan) fogMan.ResetDispersion();
+
         SetCrouchCollider(false);
         float x = RunnerMarkerX(runnerPreviewTime);
         float floor = runnerOrigin.y;
@@ -719,7 +819,7 @@ public sealed partial class AutumnTemple : MonoBehaviour
             standingCapsuleOffset - Vector2.up * (standingCapsuleSize.y * .5f)).y;
         float footOffset = player.transform.position.y - capsuleBottom;
         RestorePosition(new Vector2(x, floor + footOffset + .02f));
-        winterUnlocked = true;
+        winterUnlocked = false;
         running = true;
         runnerStartTime = Time.fixedTime - startTime;
         runnerTime = startTime;
@@ -729,7 +829,7 @@ public sealed partial class AutumnTemple : MonoBehaviour
         activeRunnerLantern = null;
         snowPulse = 0;
         facing = 1;
-        winterSelected = true;
+        winterSelected = false;
         music.StartRunner(startTime);
         Say("Maintiens la direction pour distancer le FOG.", "Hold forward to outrun the FOG.", 5);
     }
@@ -747,8 +847,15 @@ public sealed partial class AutumnTemple : MonoBehaviour
         return false;
     }
 
+    internal void RequestRespawn()
+    {
+        if (!mainMenu && !complete && !paused && !loadingRunner)
+            respawnRequested = true;
+    }
+
     private void Respawn()
     {
+        respawnRequested = false;
         Play(4);
         Burst(player.position, Dust, 24);
         if (running)
@@ -764,6 +871,7 @@ public sealed partial class AutumnTemple : MonoBehaviour
     {
         SetCrouchCollider(false);
         wasCrouching = false;
+        crouchVisualProgress = 0;
         player.position = position;
         player.velocity = Vector2.zero;
         player.gravityScale = 4;
@@ -798,6 +906,7 @@ public sealed partial class AutumnTemple : MonoBehaviour
         // Slots 0 and 1 are jump and movement sounds in both scenes.
         if (index == 0) volume *= .5f;
         if (index == 1) volume *= .2f;
+        if (index == 0 || index == 1 || index == 4) volume *= PlayerSfxGain;
         effects.PlayOneShot(sounds[index], volume);
     }
 

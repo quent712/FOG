@@ -2090,7 +2090,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!4 &510077835
 Transform:
   m_ObjectHideFlags: 0
@@ -46777,6 +46777,9 @@ MonoBehaviour:
   - {fileID: 21300000, guid: 6d2c6e706ea5c074b8c9909b770fcf44, type: 3}
   jumpFrame: {fileID: 21300000, guid: afa101de7ecc2d34c997b779281fcc59, type: 3}
   crouchFrame: {fileID: 21300000, guid: 4db673e41c384ec42812bc3c7c0e8db0, type: 3}
+  crouchTransitionFrames:
+  - {fileID: 21300000, guid: 6c7b7bb0731642d48256a6201b781e9d, type: 3}
+  - {fileID: 21300000, guid: 5a5bb1ac0de24477bf051cf3ca420eb9, type: 3}
   tree: {fileID: 21300000, guid: 4507bd7e64eb9f24eaf34f553ccaddba, type: 3}
   leaves: {fileID: 21300000, guid: 600d1c4127b22c746a66d728a40641fe, type: 3}
   sounds:
@@ -46785,6 +46788,7 @@ MonoBehaviour:
   - {fileID: 8300000, guid: 73c844266faf3da429eeb8e145c0c356, type: 3}
   - {fileID: 8300000, guid: ee5c0c9a109c5aa4e930562dae2b7a2a, type: 3}
   - {fileID: 8300000, guid: 193af7bbcd288a44d83d9696e1d52b36, type: 3}
+  seasonEffectsPrefab: {fileID: 1896093659177654053, guid: 0c7c9af1cd1614444a7979698ba5333a, type: 3}
   autumnPowerSound: {fileID: 8300000, guid: 3bcf60cd6f8314543a258a073a794a08, type: 3}
   winterPowerSound: {fileID: 8300000, guid: 8d6b331e641daa548a7fe5e043fc4756, type: 3}
   autumnDashSound: {fileID: 8300000, guid: 7b2e414690303c642a32ea11a5e5df28, type: 3}

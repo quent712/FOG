@@ -14,8 +14,6 @@ public sealed partial class AutumnTemple
     private Sprite round;
     private Sprite diamond;
     private Sprite triangle;
-    private Transform farLayer;
-    private Transform nearLayer;
     private ParticleSystem motes;
     private GUIStyle titleStyle;
     private GUIStyle bodyStyle;
@@ -29,10 +27,21 @@ public sealed partial class AutumnTemple
     private GUIStyle iconBindingStyle;
     private readonly Dictionary<Sprite, float> spriteFootY = new Dictionary<Sprite, float>();
 
+    private float crouchVisualProgress;
+    private TempleSeasonEffects seasonEffects;
+
     private void UpdateHeroArt(bool crouching, bool grounded, float horizontal)
     {
         Sprite frame = hero;
-        if (crouching && crouchFrame != null) frame = crouchFrame;
+        if (dashTime > 0 && !winterSelected && seasonEffects != null && seasonEffects.AutumnDashFrame != null)
+            frame = seasonEffects.AutumnDashFrame;
+        else if (crouchVisualProgress > 0 && crouchVisualProgress < 1 && crouchTransitionFrames.Length > 0)
+        {
+            int index = Mathf.Min(crouchTransitionFrames.Length - 1,
+                Mathf.FloorToInt(crouchVisualProgress * crouchTransitionFrames.Length));
+            frame = crouchTransitionFrames[index] ?? (crouching ? crouchFrame : hero);
+        }
+        else if (crouching && crouchFrame != null) frame = crouchFrame;
         else if (!grounded && jumpFrame != null) frame = jumpFrame;
         else if (runFrames.Length > 0 && (running || Mathf.Abs(horizontal) > .15f))
             frame = runFrames[Mathf.FloorToInt(Time.time * 14) % runFrames.Length];
@@ -120,7 +129,6 @@ public sealed partial class AutumnTemple
         view.orthographic = true;
         view.orthographicSize = 5.3f;
         view.clearFlags = CameraClearFlags.SolidColor;
-        view.backgroundColor = Ink;
         view.tag = "MainCamera";
         view.transform.rotation = Quaternion.identity;
 
@@ -137,20 +145,11 @@ public sealed partial class AutumnTemple
         if (studioListener == null) studioListener = view.gameObject.AddComponent<FMODUnity.StudioListener>();
         studioListener.enabled = true;
 
-        // The authored background was 805 units ahead of a perspective camera.
-        // Keep it attached and behind the gameplay after switching to 2D follow.
-        var background = view.transform.Find("background");
-        if (background != null)
-        {
-            var local = background.localPosition;
-            local.z = 15f;
-            background.localPosition = local;
-            var renderer = background.GetComponent<SpriteRenderer>();
-            if (renderer != null) renderer.sortingOrder = -100;
-        }
         Debug.Log($"FOG: using camera {view.name}", view);
 
         var body = scenePlayer;
+        var deathReceiver = body.GetComponent<TemplePlayerDeathReceiver>() ?? body.AddComponent<TemplePlayerDeathReceiver>();
+        deathReceiver.Temple = this;
         player = body.GetComponent<Rigidbody2D>();
         player.gravityScale = 4;
         player.drag = 0;
@@ -166,6 +165,7 @@ public sealed partial class AutumnTemple
         UpdateHeroArt(false, true, 0);
 
         RestorePosition(checkpoint);
+        if (seasonEffectsPrefab != null) seasonEffects = Instantiate(seasonEffectsPrefab, transform);
 
         var particles = new GameObject("Season particles");
         motes = particles.AddComponent<ParticleSystem>();
@@ -225,7 +225,6 @@ public sealed partial class AutumnTemple
             BuildRunnerTerrain();
             BuildRunner();
         }
-        BuildParallax();
     }
 
     private void BuildRunner()
@@ -261,10 +260,6 @@ public sealed partial class AutumnTemple
                 Visual(runnerVisuals, "Jump cue", new Vector2(cue.Center - 1.9f, RunnerGroundY(cue.Center - 1.9f) + .18f),
                     new Vector2(.48f, .24f), Ice, triangle, 4);
             }
-        }
-        for (float x = runnerOrigin.x; x < end; x += 19.2f)
-        {
-            Visual(runnerVisuals, "Runner column", new Vector2(x, RunnerGroundY(x) - 2), new Vector2(.34f, 9.2f), new Color(.18f, .25f, .34f), square, -3);
         }
         if (!props.Exists(prop => prop.Kind == Kind.Exit))
             AddProp(Kind.Exit, new Vector2(end - 7, RunnerGroundY(end - 7) + 1.25f), new Vector2(1.7f, 2.4f));
@@ -312,7 +307,7 @@ public sealed partial class AutumnTemple
             && existing.GetComponentInChildren<Renderer>(true) != null;
         if (!hasBakedVisuals) BuildPropVisuals(prop);
         // Gameplay initialization is independent of the visual source.
-        if (kind == Kind.Sneezer || kind == Kind.Bounce || kind == Kind.Door) Solid(prop);
+        if (kind == Kind.Sneezer || kind == Kind.Door || (kind == Kind.Bounce && !runnerScene)) Solid(prop);
         if (kind == Kind.FogMan) prop.Dispersible = item.GetComponent<TempleFogMan>() ?? item.AddComponent<TempleFogMan>();
         if (kind == Kind.Mist) prop.Dispersible = item.GetComponent<TempleMist>() ?? item.AddComponent<TempleMist>();
         if (kind == Kind.Leaves) prop.Dispersible = item.GetComponent<TempleLeaves>() ?? item.AddComponent<TempleLeaves>();
@@ -451,25 +446,6 @@ public sealed partial class AutumnTemple
             Visual(t, "Eye", new Vector2(i * .16f * width, .13f), new Vector2(.09f, .11f), color, round, 8);
     }
 
-    private void BuildParallax()
-    {
-        farLayer = new GameObject("Far forest parallax").transform;
-        nearLayer = new GameObject("Temple parallax").transform;
-        for (int i = -3; i <= 4; i++)
-        {
-            float x = i * 6;
-            Visual(farLayer, "Mountain", new Vector2(x, -.1f), new Vector2(10, 11),
-                new Color(.16f, .14f, .23f), triangle, -14);
-            Visual(farLayer, "Mist", new Vector2(x + 2, 1), new Vector2(11, 2.3f),
-                new Color(.27f, .25f, .36f, .22f), round, -13);
-            Visual(nearLayer, "Forest silhouette", new Vector2(x + 2, 1), new Vector2(7, 8),
-                new Color(.29f, .22f, .32f), tree != null ? tree : triangle, -11);
-            Visual(nearLayer, "Pillar", new Vector2(x - 1, .4f), new Vector2(.51f, 8.8f),
-                new Color(.24f, .19f, .27f), square, -10);
-            Visual(nearLayer, "Lantern", new Vector2(x - 1, 3.4f), new Vector2(.24f, .46f), Amber, diamond, -9);
-        }
-    }
-
     private void LateUpdate()
     {
         var p = player.transform.position;
@@ -485,85 +461,14 @@ public sealed partial class AutumnTemple
                 activeRunnerLantern.color = Color.Lerp(Ice, Color.white, snowPulse);
         }
         DrawHeldPower(p);
-        RepositionParallax(farLayer, eye, .16f);
-        RepositionParallax(nearLayer, eye, .34f);
-        var tint = winterUnlocked ? new Color(.11f, .21f, .30f) : new Color(.30f, .18f, .23f);
-        view.backgroundColor = Color.Lerp(Ink, tint, (fragments + (winterUnlocked ? 1 : 0)) / 4f);
     }
-
-    private LineRenderer powerRange;
-    private Material powerRangeMaterial;
-    private float nextPowerWisps;
 
     private void DrawHeldPower(Vector2 position)
     {
-        bool held = !mainMenu && !complete && !loadingRunner && Action("PowerAction").IsPressed();
-        if (!held)
-        {
-            if (powerRange != null) powerRange.enabled = false;
-            nextPowerWisps = 0;
-            return;
-        }
-
-        if (powerRange == null)
-        {
-            powerRange = new GameObject("Power range").AddComponent<LineRenderer>();
-            powerRange.transform.SetParent(transform);
-            powerRange.useWorldSpace = false;
-            powerRange.loop = true;
-            powerRange.widthMultiplier = .045f;
-            powerRange.sortingOrder = 14;
-            powerRangeMaterial = new Material(Shader.Find("Sprites/Default"));
-            powerRange.sharedMaterial = powerRangeMaterial;
-            SetPowerRangeOutline();
-        }
-
-        Vector2 aim = PowerAim();
-        Color tint = winterSelected ? Ice : Amber;
-        powerRange.transform.SetPositionAndRotation(position,
-            Quaternion.Euler(0, 0, Vector2.SignedAngle(Vector2.right, aim)));
-        Color edge = new Color(tint.r, tint.g, tint.b, .58f);
-        powerRange.startColor = powerRange.endColor = edge;
-        powerRange.enabled = true;
-
-        if (Time.time < nextPowerWisps) return;
-        nextPowerWisps = Time.time + .04f;
-        const int count = 4;
-        for (int i = 0; i < count; i++)
-        {
-            Vector2 direction = Quaternion.Euler(0, 0, Random.Range(-38f, 38f)) * aim;
-            motes.Emit(new ParticleSystem.EmitParams
-            {
-                position = position + direction * .35f,
-                velocity = direction * Random.Range(4.5f, 6.8f),
-                startColor = Color.Lerp(tint, Color.white, Random.value * .45f),
-                startSize = Random.Range(.06f, .20f),
-                startLifetime = Random.Range(.30f, .52f)
-            }, 1);
-        }
-    }
-
-    private void SetPowerRangeOutline()
-    {
-        float edge = Mathf.Acos(PowerAimDot);
-        const int segments = 20;
-        var points = new Vector3[(segments + 1) * 2];
-        for (int i = 0; i <= segments; i++)
-        {
-            float t = (float)i / segments;
-            float front = Mathf.Lerp(-edge, edge, t);
-            float rear = Mathf.Lerp(edge, 2 * Mathf.PI - edge, t);
-            points[i] = new Vector2(Mathf.Cos(front), Mathf.Sin(front)) * PowerRange;
-            points[i + segments + 1] = new Vector2(Mathf.Cos(rear), Mathf.Sin(rear)) * PowerNearRange;
-        }
-        powerRange.positionCount = points.Length;
-        powerRange.SetPositions(points);
-    }
-
-    private static void RepositionParallax(Transform layer, Vector3 eye, float factor)
-    {
-        float offset = Mathf.Repeat(eye.x * factor, 24);
-        layer.position = new Vector3(eye.x - offset, eye.y * (1 - factor) - 2.4f, 0);
+        if (seasonEffects == null) return;
+        bool active = !mainMenu && !complete && !loadingRunner;
+        bool held = active && !paused && Action("PowerAction").IsPressed();
+        seasonEffects.Show(position, PowerAim(), winterSelected, held, active);
     }
 
     private static Sprite Shape(string name, System.Func<float, float, bool> inside)
@@ -647,15 +552,15 @@ public sealed partial class AutumnTemple
         bool pad = Gamepad.current != null;
         string controlsText = running
             ? pad
-                ? (english ? "Stick  Run / reverse    Cross  Jump    L2  Duck    Square  Dash    Options  Restart" :
-                    "Stick  Courir / reculer    Croix  Sauter    L2  Se baisser    Carré  Dash    Options  Recommencer")
-                : (english ? "A/D  Run / reverse    Space  Jump    S  Duck    Shift  Dash    R  Restart" :
-                    "A/D  Courir / reculer    Espace  Sauter    S  Se baisser    Maj  Dash    R  Recommencer")
+                ? (english ? "Stick  Run / reverse    Cross  Jump    L2  Duck    Square  Dash    Options  Pause" :
+                    "Stick  Courir / reculer    Croix  Sauter    L2  Se baisser    Carré  Dash    Options  Pause")
+                : (english ? "A/D  Run / reverse    Space  Jump    S  Duck    Shift  Dash    Esc  Pause" :
+                    "A/D  Courir / reculer    Espace  Sauter    S  Se baisser    Maj  Dash    Échap  Pause")
             : pad
-                ? (english ? "Stick  Move    Cross  Jump    Circle  Power    Square  Dash    Share  FR/EN" :
-                    "Stick  Bouger    Croix  Sauter    Rond  Pouvoir    Carré  Dash    Create  FR/EN")
-                : (english ? "WASD  Move    Space  Jump    E  Power    Shift  Dash    Tab  FR/EN" :
-                    "WASD  Bouger    Espace  Sauter    E  Pouvoir    Maj  Dash    Tab  FR/EN");
+                ? (english ? "Stick  Move    Cross  Jump    Circle  Power    Square  Dash    Options  Pause" :
+                    "Stick  Bouger    Croix  Sauter    Rond  Pouvoir    Carré  Dash    Options  Pause")
+                : (english ? "WASD  Move    Space  Jump    E  Power    Shift  Dash    Esc  Pause" :
+                    "WASD  Bouger    Espace  Sauter    E  Pouvoir    Maj  Dash    Échap  Pause");
         GUI.Label(new Rect(32, 485, 690, 34), controlsText, captionStyle);
         DrawSeasonMedallions(pad);
         if (complete)
@@ -666,7 +571,24 @@ public sealed partial class AutumnTemple
             GUI.Label(new Rect(239, 267, 480, 45), english ? "Demo complete  •  R / Options for main menu" :
                 "Démo terminée  •  R / Options pour revenir au menu", captionStyle);
         }
+        if (paused) DrawPauseMenu();
         GUI.matrix = oldMatrix;
+    }
+
+    private void DrawPauseMenu()
+    {
+        Box(new Rect(0, 0, 960, 540), new Color(.05f, .045f, .08f, .72f));
+        Box(new Rect(260, 100, 440, 340), new Color(.05f, .045f, .08f, .97f));
+        GUI.Label(new Rect(293, 119, 374, 38), "Pause", titleStyle);
+        if (DrawChoice(new Rect(293, 173, 374, 48), english ? "Resume" : "Reprendre", pauseSelection == 0, Amber))
+            ChoosePauseOption(0);
+        if (DrawChoice(new Rect(293, 231, 374, 48), english ? "Restart" : "Recommencer", pauseSelection == 1, Ice))
+            ChoosePauseOption(1);
+        if (DrawChoice(new Rect(293, 289, 374, 48), english ? "Main menu" : "Menu principal", pauseSelection == 2, Ice))
+            ChoosePauseOption(2);
+        GUI.Label(new Rect(293, 370, 374, 38), Gamepad.current != null
+            ? (english ? "D-pad  /  Cross" : "Croix directionnelle  /  Croix")
+            : (english ? "↑ ↓  /  Enter" : "↑ ↓  /  Entrée"), captionStyle);
     }
 
     private void DrawMainMenu()
@@ -684,13 +606,19 @@ public sealed partial class AutumnTemple
     private void DrawMenuChoice(int index, string label)
     {
         var rect = new Rect(293, 216 + index * 64, 374, 50);
-        Color accent = index == 0 ? Amber : Ice;
-        Box(rect, menuSelection == index ? accent : Stone);
+        if (DrawChoice(rect, label, menuSelection == index, index == 0 ? Amber : Ice))
+            BeginGame(index == 1);
+    }
+
+    private bool DrawChoice(Rect rect, string label, bool selected, Color accent)
+    {
+        Box(rect, selected ? accent : Stone);
         Box(new Rect(rect.x + 2, rect.y + 2, rect.width - 4, rect.height - 4), Ink);
         var previousColor = GUI.contentColor;
-        GUI.contentColor = menuSelection == index ? accent : Color.white;
-        if (GUI.Button(rect, label, captionStyle)) BeginGame(index == 1);
+        GUI.contentColor = selected ? accent : Color.white;
+        bool pressed = GUI.Button(rect, label, captionStyle);
         GUI.contentColor = previousColor;
+        return pressed;
     }
 
     private void CreateHudStyles()

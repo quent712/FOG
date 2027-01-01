@@ -12,6 +12,18 @@ public abstract class TempleDispersible : MonoBehaviour
     private SpriteRenderer[] parts;
     private Color[] colors;
 
+    public void ResetDispersion()
+    {
+        exposure = 0;
+        nextEmission = 0;
+        if (parts != null)
+        {
+            for (int i = 0; i < parts.Length; i++)
+                if (parts[i] != null) parts[i].color = colors[i];
+        }
+        gameObject.SetActive(true);
+    }
+
     public void Disperse(Vector2 aim, Action<Vector2, Vector2, Color, int> emit)
     {
         if (!gameObject.activeSelf) return;

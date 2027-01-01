@@ -1167,7 +1167,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 7cd337ea6da24500a0a42159ba78610b, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  disperseDuration: 1.15
+  disperseDuration: 0.45
   emissionInterval: 0.045
   wispCount: 6
   finalWispCount: 12

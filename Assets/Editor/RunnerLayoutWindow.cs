@@ -14,6 +14,12 @@ public sealed class RunnerLayoutWindow : EditorWindow
     private const float MarkerSelectionTolerance = .002f;
     private const float LegacyMarkerTolerance = .075f;
     private const float DropSelectionTolerance = .02f;
+    private const float TimelineClickRadius = 5f;
+    private static readonly int TimelineControlHint = "FogRunnerTimeline".GetHashCode();
+    private static readonly int MarkerDragHint = "FogRunnerMarkerDrag".GetHashCode();
+    private float dragStartTime;
+    private float dragPreviewTime;
+    private float dragStartX;
 
     private AutumnTemple runner;
     private List<float> markers;
@@ -94,6 +100,7 @@ public sealed class RunnerLayoutWindow : EditorWindow
             if (GUILayout.Button("Cadrer")) FrameCursor();
         }
 
+        DrawManualMarkerControls();
         DrawMarkerObstacles();
         EditorGUILayout.Space();
         DrawGradeControls();
@@ -113,6 +120,7 @@ public sealed class RunnerLayoutWindow : EditorWindow
                 if (GUILayout.Button("Saut")) AddAtCursor(Kind.Root, .86f);
                 if (GUILayout.Button("Accroupi")) AddAtCursor(Kind.LowGate, 1.2f);
                 if (GUILayout.Button("Trou")) AddAtCursor(Kind.Gap, 2.65f);
+                if (GUILayout.Button("Bumper")) AddAtCursor(Kind.Bounce, 2.35f);
             }
 
             DrawCustomObstacle();
@@ -174,6 +182,126 @@ public sealed class RunnerLayoutWindow : EditorWindow
         }
     }
 
+    private void DrawManualMarkerControls()
+    {
+        float time = Mathf.Max(MarkerSelectionTolerance, cursor);
+        using (new EditorGUI.DisabledScope(TryFindMarker(time, MarkerSelectionTolerance, out _)))
+        {
+            if (GUILayout.Button("Ajouter un repère vert au curseur"))
+                AddOrSelectManualMarker(time);
+        }
+
+        if (TryFindMarker(cursor, MarkerSelectionTolerance, out float selected) &&
+            runner.RunnerManualMarkers.Contains(selected) && GUILayout.Button("Retirer le repère vert"))
+            SetManualMarkers(runner.RunnerManualMarkers.Where(marker => marker != selected), cursor);
+    }
+
+    private void AddOrSelectManualMarker(float time)
+    {
+        time = Mathf.Clamp(time, MarkerSelectionTolerance, runner.RunnerAuthoringDuration);
+        if (TryFindMarker(time, MarkerSelectionTolerance, out float existing))
+        {
+            SelectCursor(existing);
+            Repaint();
+            SceneView.RepaintAll();
+            return;
+        }
+
+        SetManualMarkers(runner.RunnerManualMarkers.Append(time), time);
+        Repaint();
+    }
+
+    private void MoveManualMarker(float from, float to)
+    {
+        if (Mathf.Abs(from - to) <= MarkerSelectionTolerance ||
+            TryFindMarker(to, MarkerSelectionTolerance, out _)) return;
+
+        if (!TryMoveLinkedFloorPoint(runner.RunnerGrade, from, to, GradeSpacing, out var grade) ||
+            !TryMoveLinkedFloorPoint(runner.RunnerDrops, from, to, DropSelectionTolerance, out var drops))
+        {
+            ShowNotification(new GUIContent("Un point de sol ou un décroché occupe déjà cet emplacement."));
+            return;
+        }
+
+        var obstacles = GetMarkerObstacles(from);
+        Undo.IncrementCurrentGroup();
+        int group = Undo.GetCurrentGroup();
+        const string operation = "Déplacer un repère vert";
+        SetManualMarkers(runner.RunnerManualMarkers.Select(time => time == from ? to : time), to);
+        if (grade != null)
+        {
+            SetFloorProfile("runnerGrade", grade, operation);
+            selectedGrade = grade.FindIndex(point => Mathf.Abs(point.x - to) <= DropSelectionTolerance);
+        }
+        if (drops != null) SetFloorProfile("runnerDrops", drops, operation);
+        SelectCursor(to);
+        Undo.SetCurrentGroupName(operation);
+        float distance = runner.RunnerMarkerX(to) - runner.RunnerMarkerX(from);
+        foreach (var obstacle in obstacles)
+        {
+            Undo.RecordObjects(new Object[] { obstacle, obstacle.transform }, "Déplacer l’obstacle avec le repère");
+            obstacle.runnerMarkerTime = to;
+            obstacle.transform.position = runner.RunnerObstaclePosition(obstacle.kind,
+                obstacle.transform.position.x + distance, obstacle.runnerHeightOffset, obstacle.size);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(obstacle);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(obstacle.transform);
+        }
+        Undo.CollapseUndoOperations(group);
+    }
+
+    private bool TryMoveLinkedFloorPoint(IReadOnlyList<Vector2> points, float from, float to,
+        float spacing, out List<Vector2> moved)
+    {
+        moved = null;
+        int linked = -1;
+        float closest = DropSelectionTolerance;
+        for (int i = 0; i < points.Count; i++)
+        {
+            float distance = Mathf.Abs(points[i].x - from);
+            if (distance > closest) continue;
+            closest = distance;
+            linked = i;
+        }
+        if (linked < 0) return true;
+
+        var point = points[linked];
+        point.x += to - from;
+        if (point.x < GradeSpacing || point.x > runner.RunnerAuthoringDuration) return false;
+        for (int i = 0; i < points.Count; i++)
+            if (i != linked && Mathf.Abs(points[i].x - point.x) < spacing) return false;
+
+        moved = points.ToList();
+        moved[linked] = point;
+        moved.Sort((left, right) => left.x.CompareTo(right.x));
+        return true;
+    }
+
+    private void MoveDropMarker(float from, float to)
+    {
+        if (Mathf.Abs(from - to) <= DropSelectionTolerance ||
+            runner.RunnerDrops.Any(drop => drop.x != from && Mathf.Abs(drop.x - to) <= DropSelectionTolerance)) return;
+
+        var drops = runner.RunnerDrops.Select(drop => drop.x == from ? new Vector2(to, drop.y) : drop)
+            .OrderBy(drop => drop.x).ToList();
+        SetFloorProfile("runnerDrops", drops, "Déplacer le décroché");
+        SelectCursor(to);
+    }
+
+    private void SetManualMarkers(IEnumerable<float> markersToSave, float time)
+    {
+        var sorted = markersToSave.OrderBy(marker => marker).ToArray();
+        Undo.RecordObject(runner, "Modifier les repères manuels");
+        var settings = new SerializedObject(runner);
+        var points = settings.FindProperty("runnerManualMarkers");
+        points.arraySize = sorted.Length;
+        for (int i = 0; i < sorted.Length; i++)
+            points.GetArrayElementAtIndex(i).floatValue = sorted[i];
+        settings.ApplyModifiedProperties();
+        EditorSceneManager.MarkSceneDirty(runner.gameObject.scene);
+        SelectCursor(time);
+        SceneView.RepaintAll();
+    }
+
     private void DrawMarkerObstacles()
     {
         if (runner.RunnerLayout == null || !TryFindMarker(cursor, MarkerSelectionTolerance, out float time)) return;
@@ -208,7 +336,7 @@ public sealed class RunnerLayoutWindow : EditorWindow
     {
         if (runner.RunnerLayout == null) return new TempleProp[0];
         return runner.RunnerLayout.GetComponentsInChildren<TempleProp>(true)
-            .Where(item => item.kind == Kind.Root || item.kind == Kind.LowGate || item.kind == Kind.Gap)
+            .Where(item => item.kind == Kind.Root || item.kind == Kind.LowGate || item.kind == Kind.Gap || item.kind == Kind.Bounce)
             .Where(item => IsObstacleOnMarker(item, time)).ToArray();
     }
 
@@ -226,7 +354,7 @@ public sealed class RunnerLayoutWindow : EditorWindow
     {
         nearest = 0;
         float distance = tolerance;
-        foreach (float note in markers)
+        foreach (float note in markers.Concat(runner.RunnerManualMarkers))
         {
             float candidate = Mathf.Abs(note - time);
             if (candidate > distance) continue;
@@ -393,7 +521,8 @@ public sealed class RunnerLayoutWindow : EditorWindow
 
     private void StepMarker(int direction)
     {
-        var candidates = direction > 0 ? markers : markers.AsEnumerable().Reverse();
+        var allMarkers = markers.Concat(runner.RunnerManualMarkers);
+        var candidates = direction > 0 ? allMarkers.OrderBy(time => time) : allMarkers.OrderByDescending(time => time);
         foreach (float time in candidates)
         {
             if ((time - cursor) * direction <= .001f) continue;
@@ -420,20 +549,49 @@ public sealed class RunnerLayoutWindow : EditorWindow
         if (runner == null) return;
         float z = runner.transform.position.z;
         Handles.color = new Color(.52f, .8f, .94f, .75f);
+        int timeline = GUIUtility.GetControlID(TimelineControlHint, FocusType.Passive);
+        var input = Event.current;
+        float distance = float.PositiveInfinity;
         foreach (var span in runner.RunnerFloorSpans(runner.RunnerAuthoringDuration, true))
-            Handles.DrawAAPolyLine(3, runner.RunnerFloorOutline(span.Left, span.Right).ToArray());
-        if (showMarkers) DrawMidiMarkers(view, z);
+        {
+            var points = runner.RunnerFloorOutline(span.Left, span.Right).ToArray();
+            Handles.DrawAAPolyLine(3, points);
+            if (showMarkers && input.type == EventType.Layout)
+            {
+                for (int i = 1; i < points.Length; i++)
+                    distance = Mathf.Min(distance, HandleUtility.DistanceToLine(points[i - 1], points[i]));
+            }
+        }
+        if (showMarkers && input.type == EventType.Layout && distance <= TimelineClickRadius)
+            HandleUtility.AddControl(timeline, distance);
+        if (showMarkers) DrawMarkers(view, z);
         if (editGrade)
         {
             DrawGradeHandles();
             DrawDropLedges();
         }
         DrawObstacleOutlines();
+        if (showMarkers) HandleTimelineClick(timeline, z);
     }
 
-    private void DrawMidiMarkers(SceneView view, float z)
+    private void HandleTimelineClick(int control, float z)
     {
-        foreach (float note in markers)
+        var input = Event.current;
+        if (input.type != EventType.MouseDown || input.button != 0 || input.clickCount != 1 ||
+            input.modifiers != EventModifiers.None || GUIUtility.hotControl != 0 ||
+            HandleUtility.nearestControl != control) return;
+
+        if (!TryMouseWorldX(input, z, out float x)) return;
+        float time = runner.RunnerSecondsAt(x);
+        if (time < 0 || time > runner.RunnerAuthoringDuration) return;
+
+        AddOrSelectManualMarker(time);
+        input.Use();
+    }
+
+    private void DrawMarkers(SceneView view, float z)
+    {
+        foreach (float note in markers.Concat(runner.RunnerManualMarkers))
         {
             float x = runner.RunnerMarkerX(note);
             float y = runner.RunnerGroundY(x);
@@ -442,11 +600,14 @@ public sealed class RunnerLayoutWindow : EditorWindow
             Vector3 viewport = view.camera.WorldToViewportPoint(point);
             if (viewport.z <= 0 || viewport.x < -.03f || viewport.x > 1.03f) continue;
             bool selected = Mathf.Abs(note - cursor) < .001f;
-            Handles.color = selected ? Color.white : note < 19.2f
+            bool manual = runner.RunnerManualMarkers.Contains(note);
+            Handles.color = manual ? (selected ? new Color(.75f, 1f, .77f) : new Color(.27f, .88f, .44f)) :
+                selected ? Color.white : note < 19.2f
                 ? new Color(.50f, .61f, .70f, .6f) : new Color(.42f, .82f, 1f, .8f);
             Handles.DrawLine(new Vector3(x, y, z), point);
             float size = HandleUtility.GetHandleSize(point) * .075f;
-            if (Handles.Button(point, Quaternion.identity, size, size, Handles.DotHandleCap))
+            if (manual) DrawDraggableTimePoint(point, size, note, false);
+            else if (Handles.Button(point, Quaternion.identity, size, size, Handles.DotHandleCap))
             {
                 SelectCursor(note);
                 Repaint();
@@ -651,13 +812,72 @@ public sealed class RunnerLayoutWindow : EditorWindow
             Handles.DrawDottedLine(top, bottom, 4);
             Vector3 handle = (top + bottom) * .5f;
             float size = HandleUtility.GetHandleSize(handle) * .07f;
-            if (Handles.Button(handle, Quaternion.identity, size, size, Handles.DotHandleCap))
-            {
-                SelectCursor(runner.RunnerDrops[i].x);
+            DrawDraggableTimePoint(handle, size, runner.RunnerDrops[i].x, true);
+        }
+    }
+
+    private void DrawDraggableTimePoint(Vector3 point, float size, float time, bool isDrop)
+    {
+        int control = GUIUtility.GetControlID(MarkerDragHint, FocusType.Passive);
+        var input = Event.current;
+        switch (input.GetTypeForControl(control))
+        {
+            case EventType.Layout:
+                Handles.DotHandleCap(control, point, Quaternion.identity, size, EventType.Layout);
+                break;
+            case EventType.Repaint:
+                if (GUIUtility.hotControl == control)
+                {
+                    float x = runner.RunnerMarkerX(dragPreviewTime);
+                    point.y += runner.RunnerGroundY(x) - runner.RunnerGroundY(point.x);
+                    point.x = x;
+                }
+                Handles.DotHandleCap(control, point, Quaternion.identity, size, EventType.Repaint);
+                break;
+            case EventType.MouseDown:
+                if (input.button != 0 || input.alt || HandleUtility.nearestControl != control) break;
+                if (!TryMouseWorldX(input, point.z, out dragStartX)) break;
+                GUIUtility.hotControl = control;
+                dragStartTime = dragPreviewTime = time;
+                SelectCursor(time);
+                Repaint();
+                input.Use();
+                break;
+            case EventType.MouseDrag:
+                if (GUIUtility.hotControl != control) break;
+                if (TryMouseWorldX(input, point.z, out float mouseX))
+                {
+                    float x = runner.RunnerMarkerX(dragStartTime) + mouseX - dragStartX;
+                    dragPreviewTime = Mathf.Clamp(runner.RunnerSecondsAt(x),
+                        isDrop ? .25f : MarkerSelectionTolerance, runner.RunnerAuthoringDuration);
+                    SceneView.RepaintAll();
+                }
+                input.Use();
+                break;
+            case EventType.MouseUp:
+                if (input.button != 0 || GUIUtility.hotControl != control) break;
+                GUIUtility.hotControl = 0;
+                if (isDrop) MoveDropMarker(dragStartTime, dragPreviewTime);
+                else MoveManualMarker(dragStartTime, dragPreviewTime);
                 Repaint();
                 SceneView.RepaintAll();
-            }
+                input.Use();
+                break;
         }
+    }
+
+    private static bool TryMouseWorldX(Event input, float z, out float x)
+    {
+        var ray = HandleUtility.GUIPointToWorldRay(input.mousePosition);
+        var plane = new Plane(Vector3.forward, new Vector3(0, 0, z));
+        if (plane.Raycast(ray, out float distance))
+        {
+            x = ray.GetPoint(distance).x;
+            return true;
+        }
+
+        x = 0;
+        return false;
     }
 
     private void SetFloorProfile(string property, List<Vector2> points, string undoName)
@@ -721,7 +941,9 @@ public sealed class RunnerLayoutWindow : EditorWindow
 
     private static TempleProp CreateMarker(Transform parent, Kind kind, float width)
     {
-        var prefab = AssetDatabase.LoadAssetAtPath<GameObject>($"{PrefabFolder}/{PrefabName(kind)}.prefab");
+        string path = kind == Kind.Bounce ? "Assets/Prefabs/Temple Props/Bounce.prefab" :
+            $"{PrefabFolder}/{PrefabName(kind)}.prefab";
+        var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
         var instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab, parent);
         Undo.RegisterCreatedObjectUndo(instance, "Ajouter un obstacle");
         var marker = instance.GetComponent<TempleProp>();

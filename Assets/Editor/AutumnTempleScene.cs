@@ -109,13 +109,20 @@ public static class AutumnTempleScene
         Reference<Sprite>(settings, "hero", "Assets/Animations/PP/PP neutre/pixel-Pose1-color.png");
         Reference<Sprite>(settings, "jumpFrame", "Assets/Animations/PP/PP jump/Jump.png");
         Reference<Sprite>(settings, "crouchFrame", "Assets/Animations/PP/PP slide/Slide1.png");
+        var crouchTransition = settings.FindProperty("crouchTransitionFrames");
+        crouchTransition.arraySize = 2;
+        for (int i = 0; i < crouchTransition.arraySize; i++)
+            crouchTransition.GetArrayElementAtIndex(i).objectReferenceValue = AssetDatabase.LoadAssetAtPath<Sprite>(
+                $"Assets/Animations/PP/PP slide/Transition-{i + 1}.png");
         var frames = settings.FindProperty("runFrames");
         frames.arraySize = 8;
         for (int i = 0; i < frames.arraySize; i++)
             frames.GetArrayElementAtIndex(i).objectReferenceValue = AssetDatabase.LoadAssetAtPath<Sprite>(
                 $"Assets/Animations/PP/PP run/pixel-Course{i + 1}.png");
-        Reference<Sprite>(settings, "tree", "Assets/Images/Sprite/grand_arbre_dominant_magique_blue.png");
         Reference<Sprite>(settings, "leaves", "Assets/Images/Sprite/TAS_DE_FEUILLE.png");
+        var seasonEffects = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/Temple Props/Season Effects.prefab");
+        if (seasonEffects != null)
+            settings.FindProperty("seasonEffectsPrefab").objectReferenceValue = seasonEffects.GetComponent<TempleSeasonEffects>();
         Reference<AudioClip>(settings, "autumnPowerSound", "Assets/Audio/Autumn Temple/Autumn Power.ogg");
         Reference<AudioClip>(settings, "winterPowerSound", "Assets/Audio/Autumn Temple/Winter Power.ogg");
         Reference<AudioClip>(settings, "autumnDashSound", "Assets/Audio/Autumn Temple/Autumn Dash.ogg");
